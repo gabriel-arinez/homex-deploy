@@ -26,5 +26,9 @@ It generates its usual synthetic fixtures and runs Whisper Small CPU/int8;
 neither the 120 historical audios nor the frozen 38 Lote02 audios are reprocessed.
 A green claim requires every required job on the exact candidate commit.
 
-The isolated D04 job checks out backend `22d122576d6a8db68c65c5ebc19077c71690b122` and frontend `c9dd8e040558234d7836ef4b6ec563efc13b7324`.
+The isolated D04 job checks out backend `3ae5929eb42c6f74b2502d9a728f256012932949` and frontend `40fa5d3eaa8e601f12b261b330b4662643b5e57f`.
 These candidate source refs are not production image tags or rollout authorization.
+
+The first restored D04 run exposed an ambiguous pre-existing login locator.
+The selected frontend scopes the same visibility assertion to the sidebar; all
+real integration tests remain enabled. A complete new run is required.

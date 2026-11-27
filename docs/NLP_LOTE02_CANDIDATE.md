@@ -26,5 +26,5 @@ It generates its usual synthetic fixtures and runs Whisper Small CPU/int8;
 neither the 120 historical audios nor the frozen 38 Lote02 audios are reprocessed.
 A green claim requires every required job on the exact candidate commit.
 
-The isolated D04 job checks out backend `7c2ae9033984ac487e3eae05977df966691e5c46` and frontend `c9dd8e040558234d7836ef4b6ec563efc13b7324`.
+The isolated D04 job checks out backend `22d122576d6a8db68c65c5ebc19077c71690b122` and frontend `c9dd8e040558234d7836ef4b6ec563efc13b7324`.
 These candidate source refs are not production image tags or rollout authorization.

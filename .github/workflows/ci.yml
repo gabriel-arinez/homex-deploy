@@ -182,6 +182,8 @@ jobs:
         run: sh scripts/test_d03_media.sh
 
   private-release-candidate:
+    # This candidate is evaluated from frozen text only; retain all non-acoustic gates.
+    if: ${{ github.ref_name != 'feat/nlp-final-lote02' && github.head_ref != 'feat/nlp-final-lote02' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

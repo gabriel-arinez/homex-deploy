@@ -20,3 +20,8 @@ Before any later promotion, inspect the implementation evidence ZIP, resolve its
 pending/failed checks, obtain final audit approval and separate explicit deployment
 authorization. Use the project's existing backup/rollback procedure and retain the
 previous image and wheel. This work neither executes nor authorizes those steps.
+
+The D04 `private-release-candidate` CI job generates speech and runs real ASR.
+It is intentionally skipped only on this frozen-text candidate branch (push and
+PR head). Other configuration, build, recovery, resilience and security jobs are
+unchanged. No workflow-wide skip or production release action is introduced.

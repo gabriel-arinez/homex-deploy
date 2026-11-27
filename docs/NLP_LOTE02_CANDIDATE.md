@@ -1,9 +1,9 @@
 # NLP Lote02 candidate handoff — not a deployment
 
 Candidate branches in NLP, backend and frontend are `feat/nlp-final-lote02`.
-The backend candidate vendors NLP 0.1.32, wheel SHA-256
-`4e40a9b21055eab6c4dc85a805c83298d75ba8ef56397e46a0afe52ffc8f7b58`.
-RULES_ONLY identities are `prf04-rules-context-4` and `catalog-0.1.32`.
+The backend candidate vendors NLP 0.1.33, wheel SHA-256
+`9253928f7d22c29388b7cb8b5187ec0e08648f2e4a40e9be62d497af101c508f`.
+RULES_ONLY identities are `prf04-rules-context-5` and `catalog-0.1.33`.
 
 `docker/backend.Dockerfile` copies the selected backend's `pyproject.toml`,
 `uv.lock` and `vendor/` and installs with `uv sync --locked`; therefore all three
@@ -26,7 +26,7 @@ It generates its usual synthetic fixtures and runs Whisper Small CPU/int8;
 neither the 120 historical audios nor the frozen 38 Lote02 audios are reprocessed.
 A green claim requires every required job on the exact candidate commit.
 
-The isolated D04 job checks out backend `3ae5929eb42c6f74b2502d9a728f256012932949` and frontend `40fa5d3eaa8e601f12b261b330b4662643b5e57f`.
+The isolated D04 job checks out backend `fad02eb78259525a5b0785ad0220043824d89e2b` and frontend `fccc15000fc18977fd950d4df1aa5cc5b09602e0`.
 These candidate source refs are not production image tags or rollout authorization.
 
 The first restored D04 run exposed an ambiguous pre-existing login locator.

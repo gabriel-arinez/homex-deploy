@@ -188,12 +188,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: gabriel-arinez/homex-backend
-          ref: 3ae5929eb42c6f74b2502d9a728f256012932949
+          ref: fad02eb78259525a5b0785ad0220043824d89e2b
           path: sources/backend
       - uses: actions/checkout@v4
         with:
           repository: gabriel-arinez/homex-frontend
-          ref: 40fa5d3eaa8e601f12b261b330b4662643b5e57f
+          ref: fccc15000fc18977fd950d4df1aa5cc5b09602e0
           path: sources/frontend
       - uses: actions/setup-node@v4
         with:

@@ -2,7 +2,7 @@
 
 Candidate branches in NLP, backend and frontend are `feat/nlp-final-lote02`.
 The backend candidate vendors NLP 0.1.31, wheel SHA-256
-`54f46a8f80d79ddfe1f0a86930ea8b55c40ea1aa6cf313c5d1e1a33cd1bfbf30`.
+`f758092f002f0a77e15719adf65fd49104493287d40ff7e0116e1fdb6b4899b3`.
 RULES_ONLY identities are `prf04-rules-context-3` and `catalog-0.1.31`.
 
 `docker/backend.Dockerfile` copies the selected backend's `pyproject.toml`,

@@ -103,7 +103,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: gabriel-arinez/homex-backend
-          ref: 3e05362ac49c170963a8dc1d32b4d612e491112f
+          ref: 9addbce0934c5f3a2fa03b29a8056a8ee54aeee9
           path: sources/backend
       - name: Prepare read-only ASR mount fixture
         run: |
@@ -269,12 +269,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: gabriel-arinez/homex-backend
-          ref: 3e05362ac49c170963a8dc1d32b4d612e491112f
+          ref: 9addbce0934c5f3a2fa03b29a8056a8ee54aeee9
           path: sources/backend
       - uses: actions/checkout@v4
         with:
           repository: gabriel-arinez/homex-frontend
-          ref: 479a092462b36a90006eb1c52f9570ea63084bab
+          ref: 90fa6e4913bd0238b7ebf5359c1ac1530f13dc6d
           path: sources/frontend
       - name: Run D06 observability and destructive resilience gate
         env:

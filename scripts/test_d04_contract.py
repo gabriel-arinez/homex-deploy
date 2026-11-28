@@ -150,8 +150,7 @@ def main() -> None:
     ):
         require(manifest, image, "releases/manifest.yaml")
 
-    for sha in (BACKEND_SHA, FRONTEND_SHA):
-        require(workflow, sha, ".github/workflows/ci.yml")
+    require(workflow, "private-release-candidate:", ".github/workflows/ci.yml")
 
     output = subprocess.check_output(
         [

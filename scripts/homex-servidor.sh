@@ -40,8 +40,15 @@ acquire_ops_lock() {
   exec 8>"$OPS_LOCK"
   if ! flock -n 8; then
     echo "ERROR: Existe otra operación administrativa o de respaldo en curso ($OPS_LOCK)." >&2
-    exit 1
+    return 1
   fi
+  export HOMEX_OPS_LOCK_HELD=1
+}
+
+release_ops_lock() {
+  unset HOMEX_OPS_LOCK_HELD || true
+  flock -u 8 2>/dev/null || true
+  exec 8>&- 2>/dev/null || true
 }
 
 require_docker() {
@@ -131,16 +138,23 @@ check_celery_drained() {
 
     local pending_worker=0
     if [ "$(docker inspect -f '{{.State.Running}}' "$worker_c" 2>/dev/null || echo false)" = "true" ]; then
-      local inspect_json
-      inspect_json=$(docker exec "$worker_c" celery -A config inspect --json active reserved scheduled)
-      pending_worker=$(python3 -c '
+      local kind inspect_json count
+      for kind in active reserved scheduled; do
+        inspect_json=$(docker exec "$worker_c" celery -A config inspect --json "$kind")
+        count=$(python3 -c '
 import json, sys
 data = json.loads(sys.argv[1])
 if not isinstance(data, dict) or not data:
     raise SystemExit("Sin respuesta válida de Celery inspect")
-total = sum(len(tasks) for tasks in data.values() if isinstance(tasks, list))
+total = 0
+for worker_name, tasks in data.items():
+    if not isinstance(tasks, list):
+        raise SystemExit(f"Formato inválido de Celery inspect para {worker_name}")
+    total += len(tasks)
 print(total)
 ' "$inspect_json")
+        pending_worker=$((pending_worker + count))
+      done
     fi
 
     if [ "$qlen" -eq 0 ] && [ "$pending_worker" -eq 0 ]; then
@@ -159,55 +173,61 @@ print(total)
 }
 
 cmd_iniciar() {
-  acquire_ops_lock
-  require_docker
-  cd "$DEPLOY_DIR"
-  echo "=== Verificando release 0.8.0 ==="
-  HOMEX_REQUIRE_COMPOSE_MATCH=1 HOMEX_ENV_FILE="$PROD_ENV" HOMEX_RELEASE_IMAGE_PRECHECK=1 \
-    python3 scripts/verify_release_images.py
-  HOMEX_REQUIRE_COMPOSE_MATCH=1 HOMEX_ENV_FILE="$PROD_ENV" \
-    python3 scripts/verify_release_images.py
+  (
+    acquire_ops_lock
+    trap release_ops_lock EXIT INT TERM
+    require_docker
+    cd "$DEPLOY_DIR"
+    echo "=== Verificando release 0.8.0 ==="
+    HOMEX_REQUIRE_COMPOSE_MATCH=1 HOMEX_ENV_FILE="$PROD_ENV" HOMEX_RELEASE_IMAGE_PRECHECK=1 \
+      python3 scripts/verify_release_images.py
+    HOMEX_REQUIRE_COMPOSE_MATCH=1 HOMEX_ENV_FILE="$PROD_ENV" \
+      python3 scripts/verify_release_images.py
 
-  echo "=== Iniciando servicios Docker de producción ($PROD_PROJECT) ==="
-  prod_compose up -d --no-build postgres redis api worker beat frontend-proxy monitor
+    echo "=== Iniciando servicios Docker de producción ($PROD_PROJECT) ==="
+    prod_compose up -d --no-build postgres redis api worker beat frontend-proxy monitor
 
-  for s in api worker frontend-proxy monitor; do
-    wait_healthy "${PROD_PROJECT}-${s}-1"
-  done
+    for s in api worker frontend-proxy monitor; do
+      wait_healthy "${PROD_PROJECT}-${s}-1"
+    done
 
-  echo "=== Verificando disponibilidad interna (sin túnel) ==="
-  HOMEX_SMOKE_HTTP=0 sh scripts/smoke.sh
+    echo "=== Verificando disponibilidad interna (sin túnel) ==="
+    HOMEX_SMOKE_HTTP=0 sh scripts/smoke.sh
 
-  echo "=== Iniciando Cloudflare Tunnel (homex-cloudflared.service) ==="
-  ensure_cloudflared_active
+    echo "=== Iniciando Cloudflare Tunnel (homex-cloudflared.service) ==="
+    ensure_cloudflared_active
 
-  echo "=== Verificando acceso HTTPS a través de Cloudflare/Nginx ==="
-  curl --fail --silent --show-error --cacert "$CA_CERT" "$PROD_URL/api/v1/health/" >/dev/null
-  echo "  [OK] HTTPS verificado: $PROD_URL/api/v1/health/"
+    echo "=== Verificando acceso HTTPS a través de Cloudflare/Nginx ==="
+    curl --fail --silent --show-error --cacert "$CA_CERT" "$PROD_URL/api/v1/health/" >/dev/null
+    echo "  [OK] HTTPS verificado: $PROD_URL/api/v1/health/"
 
-  echo "=== PRODUCCIÓN OPERATIVA ==="
-  echo "URL privada: $PROD_URL"
+    echo "=== PRODUCCIÓN OPERATIVA ==="
+    echo "URL privada: $PROD_URL"
+  )
 }
 
 cmd_detener() {
-  acquire_ops_lock
-  require_docker
-  cd "$DEPLOY_DIR"
-  if [ -e "$BACKUP_LOCK" ]; then
-    echo "ERROR: Existe un respaldo en curso ($BACKUP_LOCK). Abortando detención." >&2
-    exit 1
-  fi
+  (
+    acquire_ops_lock
+    trap release_ops_lock EXIT INT TERM
+    require_docker
+    cd "$DEPLOY_DIR"
+    if [ -e "$BACKUP_LOCK" ]; then
+      echo "ERROR: Existe un respaldo en curso ($BACKUP_LOCK). Abortando detención." >&2
+      exit 1
+    fi
 
-  echo "=== Bloqueando nuevas solicitudes y deteniendo Beat ==="
-  ensure_cloudflared_stopped
-  prod_compose stop frontend-proxy api beat
+    echo "=== Bloqueando nuevas solicitudes y deteniendo Beat ==="
+    ensure_cloudflared_stopped
+    prod_compose stop frontend-proxy api beat
 
-  echo "=== Verificando colas Redis y tareas Celery (active/reserved/scheduled) ==="
-  check_celery_drained "$PROD_PROJECT"
+    echo "=== Verificando colas Redis y tareas Celery (active/reserved/scheduled) ==="
+    check_celery_drained "$PROD_PROJECT"
 
-  echo "=== Deteniendo worker, monitor, redis y postgres (conservando contenedores y volúmenes) ==="
-  prod_compose stop worker monitor redis postgres
-  echo "PRODUCCIÓN DETENIDA (contenedores y volúmenes preservados)"
+    echo "=== Deteniendo worker, monitor, redis y postgres (conservando contenedores y volúmenes) ==="
+    prod_compose stop worker monitor redis postgres
+    echo "PRODUCCIÓN DETENIDA (contenedores y volúmenes preservados)"
+  )
 }
 
 cmd_reiniciar() {
@@ -216,29 +236,35 @@ cmd_reiniciar() {
 }
 
 cmd_demo_iniciar() {
-  acquire_ops_lock
-  require_docker
-  cd "$DEPLOY_DIR"
-  echo "=== Iniciando demostración ($DEMO_PROJECT) ==="
-  demo_compose up -d --no-build postgres redis api worker beat frontend-proxy
-  for s in api worker frontend-proxy; do
-    wait_healthy "${DEMO_PROJECT}-${s}-1"
-  done
-  curl --fail --silent --show-error "${DEMO_URL}/api/v1/health/" >/dev/null
-  echo "DEMO OPERATIVA: $DEMO_URL"
+  (
+    acquire_ops_lock
+    trap release_ops_lock EXIT INT TERM
+    require_docker
+    cd "$DEPLOY_DIR"
+    echo "=== Iniciando demostración ($DEMO_PROJECT) ==="
+    demo_compose up -d --no-build postgres redis api worker beat frontend-proxy
+    for s in api worker frontend-proxy; do
+      wait_healthy "${DEMO_PROJECT}-${s}-1"
+    done
+    curl --fail --silent --show-error "${DEMO_URL}/api/v1/health/" >/dev/null
+    echo "DEMO OPERATIVA: $DEMO_URL"
+  )
 }
 
 cmd_demo_detener() {
-  acquire_ops_lock
-  require_docker
-  cd "$DEPLOY_DIR"
-  echo "=== Bloqueando nuevas solicitudes y deteniendo Beat en demostración ==="
-  demo_compose stop frontend-proxy api beat
-  echo "=== Verificando colas Redis y tareas Celery en demostración ==="
-  check_celery_drained "$DEMO_PROJECT"
-  echo "=== Deteniendo worker, redis y postgres en demostración ==="
-  demo_compose stop worker redis postgres
-  echo "DEMO DETENIDA (contenedores y volúmenes preservados)"
+  (
+    acquire_ops_lock
+    trap release_ops_lock EXIT INT TERM
+    require_docker
+    cd "$DEPLOY_DIR"
+    echo "=== Bloqueando nuevas solicitudes y deteniendo Beat en demostración ==="
+    demo_compose stop frontend-proxy api beat
+    echo "=== Verificando colas Redis y tareas Celery en demostración ==="
+    check_celery_drained "$DEMO_PROJECT"
+    echo "=== Deteniendo worker, redis y postgres en demostración ==="
+    demo_compose stop worker redis postgres
+    echo "DEMO DETENIDA (contenedores y volúmenes preservados)"
+  )
 }
 
 cmd_estado() {
@@ -286,52 +312,55 @@ cmd_verificar() {
 }
 
 cmd_respaldar() {
-  acquire_ops_lock
-  require_docker
-  cd "$DEPLOY_DIR"
-  local offsite=0
-  if [ "${1:-}" = "--offsite" ]; then
-    offsite=1
-  fi
-
-  local pg_was_running="false"
-  STARTED_TEMP_PG=0
-  pg_was_running=$(docker inspect -f '{{.State.Running}}' "${PROD_PROJECT}-postgres-1" 2>/dev/null || echo false)
-
-  cleanup_temp_pg() {
-    local rc=$?
-    trap - EXIT INT TERM
-    if [ "${STARTED_TEMP_PG:-0}" -eq 1 ]; then
-      echo "Limpieza: deteniendo postgres temporal (producción permanece detenida)..."
-      prod_compose stop postgres >/dev/null 2>&1 || true
-      STARTED_TEMP_PG=0
+  (
+    acquire_ops_lock
+    require_docker
+    cd "$DEPLOY_DIR"
+    local offsite=0
+    if [ "${1:-}" = "--offsite" ]; then
+      offsite=1
     fi
-    exit "$rc"
-  }
-  trap cleanup_temp_pg EXIT INT TERM
 
-  if [ "$pg_was_running" != "true" ]; then
-    echo "Producción detenida: iniciando únicamente postgres para el respaldo..."
-    STARTED_TEMP_PG=1
-    prod_compose up -d --no-deps postgres
-    local pg_ready=0
-    for _ in $(seq 1 30); do
-      if prod_compose exec -T postgres sh -eu -c 'psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" -c "SELECT 1"' >/dev/null 2>&1; then
-        pg_ready=1
-        break
+    local pg_was_running="false"
+    STARTED_TEMP_PG=0
+    pg_was_running=$(docker inspect -f '{{.State.Running}}' "${PROD_PROJECT}-postgres-1" 2>/dev/null || echo false)
+
+    cleanup_respaldo() {
+      local rc=$?
+      trap - EXIT INT TERM
+      if [ "${STARTED_TEMP_PG:-0}" -eq 1 ]; then
+        echo "Limpieza: deteniendo postgres temporal (producción permanece detenida)..."
+        prod_compose stop postgres >/dev/null 2>&1 || true
+        STARTED_TEMP_PG=0
       fi
-      sleep 1
-    done
-    [ "$pg_ready" -eq 1 ] || { echo "ERROR: postgres temporal no quedó disponible." >&2; exit 1; }
-  fi
+      release_ops_lock
+      exit "$rc"
+    }
+    trap cleanup_respaldo EXIT INT TERM
 
-  if [ "$offsite" -eq 1 ]; then
-    HOMEX_MEDIA_HOST_PATH=/srv/homex/media HOMEX_BACKUP_ROOT=/srv/homex/backups \
-      sh scripts/backup_and_offsite.sh
-  else
-    HOMEX_MEDIA_HOST_PATH=/srv/homex/media HOMEX_BACKUP_ROOT=/srv/homex/backups \
-      sh scripts/backup.sh
-  fi
+    if [ "$pg_was_running" != "true" ]; then
+      echo "Producción detenida: iniciando únicamente postgres para el respaldo..."
+      STARTED_TEMP_PG=1
+      prod_compose up -d --no-deps postgres
+      local pg_ready=0
+      for _ in $(seq 1 30); do
+        if prod_compose exec -T postgres sh -eu -c 'psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" -c "SELECT 1"' >/dev/null 2>&1; then
+          pg_ready=1
+          break
+        fi
+        sleep 1
+      done
+      [ "$pg_ready" -eq 1 ] || { echo "ERROR: postgres temporal no quedó disponible." >&2; exit 1; }
+    fi
+
+    if [ "$offsite" -eq 1 ]; then
+      HOMEX_MEDIA_HOST_PATH=/srv/homex/media HOMEX_BACKUP_ROOT=/srv/homex/backups \
+        sh scripts/backup_and_offsite.sh
+    else
+      HOMEX_MEDIA_HOST_PATH=/srv/homex/media HOMEX_BACKUP_ROOT=/srv/homex/backups \
+        sh scripts/backup.sh
+    fi
+  )
 }
 
 cmd_recursos() {
@@ -384,18 +413,18 @@ menu_interactivo() {
     echo "11) ayuda"
     echo " 0) salir"
     printf "Seleccione una opción: "
-    read -r opt
+    read -r opt || exit 0
     case "$opt" in
-      1|iniciar) cmd_iniciar ;;
-      2|detener) cmd_detener ;;
-      3|reiniciar) cmd_reiniciar ;;
-      4|demo-iniciar) cmd_demo_iniciar ;;
-      5|demo-detener) cmd_demo_detener ;;
-      6|estado) cmd_estado ;;
-      7|logs) cmd_logs ;;
-      8|verificar) cmd_verificar ;;
-      9|respaldar) cmd_respaldar ;;
-      10|recursos) cmd_recursos ;;
+      1|iniciar) cmd_iniciar </dev/null || echo "AVISO: iniciar finalizó con error." ;;
+      2|detener) cmd_detener </dev/null || echo "AVISO: detener finalizó con error." ;;
+      3|reiniciar) cmd_reiniciar </dev/null || echo "AVISO: reiniciar finalizó con error." ;;
+      4|demo-iniciar) cmd_demo_iniciar </dev/null || echo "AVISO: demo-iniciar finalizó con error." ;;
+      5|demo-detener) cmd_demo_detener </dev/null || echo "AVISO: demo-detener finalizó con error." ;;
+      6|estado) cmd_estado </dev/null || echo "AVISO: estado finalizó con error." ;;
+      7|logs) cmd_logs </dev/null || echo "AVISO: logs finalizó con error." ;;
+      8|verificar) cmd_verificar </dev/null || echo "AVISO: verificar finalizó con error." ;;
+      9|respaldar) cmd_respaldar </dev/null || echo "AVISO: respaldar finalizó con error." ;;
+      10|recursos) cmd_recursos </dev/null || echo "AVISO: recursos finalizó con error." ;;
       11|ayuda) cmd_ayuda ;;
       0|salir|q) exit 0 ;;
       *) echo "Opción no válida: $opt" ;;

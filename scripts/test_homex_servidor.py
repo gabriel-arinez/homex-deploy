@@ -59,8 +59,13 @@ if args[:1] == ["exec"]:
         print(os.environ.get("TEST_REDIS_LLEN", "0"))
         sys.exit(0)
     if "celery" in cmd and "inspect" in cmd:
-        if fail == "celery_active":
+        kind = args[-1]
+        if fail == "celery_active" and kind == "active":
             print('{"worker@homex-worker": [{"id": "task-1"}]}')
+        elif fail == "celery_reserved" and kind == "reserved":
+            print('{"worker@homex-worker": [{"id": "task-2"}]}')
+        elif fail == "celery_scheduled" and kind == "scheduled":
+            print('{"worker@homex-worker": [{"id": "task-3"}]}')
         elif fail == "celery_err":
             sys.exit(1)
         else:
@@ -282,6 +287,56 @@ class HomexServidorTests(unittest.TestCase):
                 cwd=root, env=env_ps_err, capture_output=True, text=True, timeout=10,
             )
             self.assertNotEqual(res_ps_err.returncode, 0)
+
+    def test_celery_queries_active_reserved_scheduled_separately(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = self.make_env(root, cf_initial="active", TEST_FAIL="celery_reserved")
+            res, events = self.run_srv(root, env, "detener")
+            self.assertNotEqual(res.returncode, 0)
+            self.assertTrue(any("inspect --json active" in e for e in events))
+            self.assertTrue(any("inspect --json reserved" in e for e in events))
+            self.assertTrue(any("inspect --json scheduled" in e for e in events))
+            self.assertFalse(any("stop worker" in e for e in events))
+
+    def test_menu_cold_backup_stops_pg_and_releases_lock_immediately(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = self.make_env(root, TEST_PG_RUNNING="0")
+            res = subprocess.run(
+                ["bash", str(root / "scripts/homex-servidor.sh")],
+                input="9\n11\n0\n",
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            events = (root / "events.txt").read_text(encoding="utf-8").splitlines()
+            self.assertTrue(any("up -d --no-deps postgres" in e for e in events))
+            self.assertTrue(any("stop postgres" in e for e in events))
+            # Lock must be released right after option 9 finishes (before menu exits)
+            res2, _ = self.run_srv(root, env, "iniciar")
+            self.assertEqual(res2.returncode, 0, res2.stderr)
+
+    def test_ops_lock_coordinates_with_backup_and_offsite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = self.make_env(root, HOMEX_BACKUP_SKIP_IF_STOPPED="1", TEST_PG_RUNNING="0")
+            # Simulate external systemd backup holding OPS_LOCK
+            import fcntl
+            lock_path = root / "backups/.homex-ops.lock"
+            with open(lock_path, "w") as lf:
+                fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                res, _ = self.run_srv(root, env, "iniciar")
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn("otra operación administrativa", res.stderr)
+                res_b = subprocess.run(
+                    ["sh", "scripts/backup_and_offsite.sh"],
+                    cwd=root, env=env, capture_output=True, text=True, timeout=10,
+                )
+                self.assertNotEqual(res_b.returncode, 0)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,17 @@
 #!/bin/sh
 set -eu
 
+OPS_LOCK=${HOMEX_OPS_LOCK:-/srv/homex/backups/.homex-ops.lock}
+if [ "${HOMEX_OPS_LOCK_HELD:-0}" != "1" ]; then
+  mkdir -p "$(dirname "$OPS_LOCK")"
+  exec 9>"$OPS_LOCK"
+  if ! flock -n 9; then
+    echo "ERROR: Existe otra operación administrativa HOMEX en curso ($OPS_LOCK)." >&2
+    exit 1
+  fi
+  export HOMEX_OPS_LOCK_HELD=1
+fi
+
 if [ "${HOMEX_BACKUP_SKIP_IF_STOPPED:-0}" = "1" ]; then
   compose=${COMPOSE_BIN:-docker compose}
   compose_files=${HOMEX_COMPOSE_FILES:--f docker-compose.yml -f compose.production.yml}

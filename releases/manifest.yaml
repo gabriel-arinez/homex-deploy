@@ -1,8 +1,8 @@
 schema_version: "1.0"
 release:
   version: "0.8.0"
-  created_at: "2026-11-28T01:22:00-04:00"
-  status: candidate
+  created_at: "2026-11-28T01:31:30-04:00"
+  status: released
 sources:
   backend:
     repository: gabriel-arinez/homex-backend
@@ -21,9 +21,9 @@ runtime:
     version: Systran/faster-whisper-small@536b0662742c02347bc0e980a01041f333bce120
     sha256: 3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671
   images:
-    api: homex/backend:d08-9addbce
-    worker: homex/backend:d08-9addbce
-    frontend_proxy: homex/frontend-proxy:d08-90fa6e4
+    api: ghcr.io/gabriel-arinez/homex-backend:0.8.0@sha256:da3c671f0530e4bb3fa9bd5e91e5f5608ba36cc9f2486776a95d8bdc6abd7e99
+    worker: ghcr.io/gabriel-arinez/homex-backend:0.8.0@sha256:da3c671f0530e4bb3fa9bd5e91e5f5608ba36cc9f2486776a95d8bdc6abd7e99
+    frontend_proxy: ghcr.io/gabriel-arinez/homex-frontend-proxy:0.8.0@sha256:1b6fe1e5b3c31386b9ce9c373fc197202c826453a9c9cb8c3b47abbfd92aae4c
   postgresql: 17.6-alpine3.22
   redis: 8.2.1-alpine3.22
   expected_migrations:

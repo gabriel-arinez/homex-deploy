@@ -6,8 +6,11 @@ if [ "${HOMEX_BACKUP_SKIP_IF_STOPPED:-0}" = "1" ]; then
   compose_files=${HOMEX_COMPOSE_FILES:--f docker-compose.yml -f compose.production.yml}
   env_file=${HOMEX_ENV_FILE:-.env.production}
   project=${COMPOSE_PROJECT_NAME:-homex-prod}
+  docker info >/dev/null
   # shellcheck disable=SC2086
-  running=$($compose $compose_files --project-name "$project" --env-file "$env_file" ps --status running --services 2>/dev/null || true)
+  $compose $compose_files --project-name "$project" --env-file "$env_file" config --quiet
+  # shellcheck disable=SC2086
+  running=$($compose $compose_files --project-name "$project" --env-file "$env_file" ps --status running --services)
   if ! printf '%s\n' "$running" | grep -qx "postgres"; then
     echo "homex-backup-skipped-prod-stopped"
     exit 0

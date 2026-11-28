@@ -6,10 +6,13 @@ PROD_ENV="${HOMEX_PROD_ENV:-$DEPLOY_DIR/.env.production}"
 DEMO_ENV="${HOMEX_DEMO_ENV:-$DEPLOY_DIR/.env.manual-demo}"
 PROD_PROJECT="homex-prod"
 DEMO_PROJECT="homex-manual-demo"
-CA_CERT="/etc/homex/tls/homex-root-ca.crt"
-PROD_URL="https://homex.internal"
+CA_CERT="${HOMEX_CA_CERT_HOST_PATH:-/etc/homex/tls/homex-root-ca.crt}"
+PROD_URL="${HOMEX_SMOKE_BASE_URL:-https://homex.internal}"
 DEMO_URL="http://127.0.0.1:18080"
-BACKUP_LOCK="/srv/homex/backups/.backup.lock"
+BACKUP_LOCK="${HOMEX_BACKUP_LOCK:-/srv/homex/backups/.backup.lock}"
+OPS_LOCK="${HOMEX_OPS_LOCK:-/srv/homex/backups/.homex-ops.lock}"
+DRAIN_ATTEMPTS="${HOMEX_DRAIN_ATTEMPTS:-15}"
+DRAIN_SLEEP="${HOMEX_DRAIN_SLEEP:-2}"
 
 prod_compose() {
   docker compose \
@@ -32,6 +35,15 @@ demo_compose() {
     "$@"
 }
 
+acquire_ops_lock() {
+  mkdir -p "$(dirname "$OPS_LOCK")"
+  exec 8>"$OPS_LOCK"
+  if ! flock -n 8; then
+    echo "ERROR: Existe otra operación administrativa o de respaldo en curso ($OPS_LOCK)." >&2
+    exit 1
+  fi
+}
+
 require_docker() {
   if ! docker info >/dev/null 2>&1; then
     echo "ERROR: Docker Engine no está disponible o no responde." >&2
@@ -44,22 +56,49 @@ run_sudo_systemctl() {
   local unit="$2"
   if sudo -n true >/dev/null 2>&1; then
     sudo systemctl "$action" "$unit"
-    return 0
+    return $?
   fi
   if [ "${HOMEX_NONINTERACTIVE:-0}" != "1" ] && [ -t 0 ]; then
     echo "Se requiere sudo interactivo para: systemctl $action $unit"
     sudo systemctl "$action" "$unit"
     return $?
   fi
-  echo "AVISO: sudo interactivo requerido. Ejecute manualmente:" >&2
-  echo "  sudo systemctl $action $unit" >&2
+  echo "ERROR: sudo interactivo requerido para: sudo systemctl $action $unit" >&2
   return 1
+}
+
+ensure_cloudflared_active() {
+  local state
+  state=$(systemctl is-active homex-cloudflared.service 2>/dev/null || true)
+  if [ "$state" != "active" ]; then
+    run_sudo_systemctl start homex-cloudflared.service
+    state=$(systemctl is-active homex-cloudflared.service 2>/dev/null || true)
+    if [ "$state" != "active" ]; then
+      echo "ERROR: homex-cloudflared.service no quedó activo (estado: $state)." >&2
+      return 1
+    fi
+  fi
+  echo "  [OK] homex-cloudflared.service activo"
+}
+
+ensure_cloudflared_stopped() {
+  local state
+  state=$(systemctl is-active homex-cloudflared.service 2>/dev/null || true)
+  if [ "$state" = "active" ] || [ "$state" = "activating" ] || [ "$state" = "reloading" ]; then
+    run_sudo_systemctl stop homex-cloudflared.service
+    state=$(systemctl is-active homex-cloudflared.service 2>/dev/null || true)
+    if [ "$state" = "active" ] || [ "$state" = "activating" ] || [ "$state" = "reloading" ]; then
+      echo "ERROR: homex-cloudflared.service no se detuvo correctamente (estado: $state)." >&2
+      return 1
+    fi
+  fi
+  echo "  [OK] homex-cloudflared.service detenido ($state)"
 }
 
 wait_healthy() {
   local container="$1"
   local max_tries="${2:-45}"
-  local st
+  local st="missing"
   for _ in $(seq 1 "$max_tries"); do
     st=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$container" 2>/dev/null || echo "missing")
     if [ "$st" = "healthy" ]; then
@@ -72,7 +111,55 @@ wait_healthy() {
   return 1
 }
 
+check_celery_drained() {
+  local project="$1"
+  local redis_c="${project}-redis-1"
+  local worker_c="${project}-worker-1"
+  local attempt=0
+
+  while true; do
+    local qlen=0
+    if [ "$(docker inspect -f '{{.State.Running}}' "$redis_c" 2>/dev/null || echo false)" = "true" ]; then
+      qlen=$(docker exec "$redis_c" redis-cli LLEN celery)
+      case "$qlen" in
+        ''|*[!0-9]*)
+          echo "ERROR: Respuesta inválida de Redis al consultar cola celery: '$qlen'" >&2
+          return 1
+          ;;
+      esac
+    fi
+
+    local pending_worker=0
+    if [ "$(docker inspect -f '{{.State.Running}}' "$worker_c" 2>/dev/null || echo false)" = "true" ]; then
+      local inspect_json
+      inspect_json=$(docker exec "$worker_c" celery -A config inspect --json active reserved scheduled)
+      pending_worker=$(python3 -c '
+import json, sys
+data = json.loads(sys.argv[1])
+if not isinstance(data, dict) or not data:
+    raise SystemExit("Sin respuesta válida de Celery inspect")
+total = sum(len(tasks) for tasks in data.values() if isinstance(tasks, list))
+print(total)
+' "$inspect_json")
+    fi
+
+    if [ "$qlen" -eq 0 ] && [ "$pending_worker" -eq 0 ]; then
+      echo "  [OK] Cola Redis y tareas Celery (active/reserved/scheduled) vacías en $project"
+      return 0
+    fi
+
+    attempt=$((attempt + 1))
+    if [ "$attempt" -ge "$DRAIN_ATTEMPTS" ]; then
+      echo "ERROR: Persisten tareas pendientes en $project (redis_llen=$qlen, celery_tasks=$pending_worker). Parada cancelada de forma segura." >&2
+      return 1
+    fi
+    echo "  Esperando drenaje en $project (redis_llen=$qlen, celery_tasks=$pending_worker)..."
+    sleep "$DRAIN_SLEEP"
+  done
+}
+
 cmd_iniciar() {
+  acquire_ops_lock
   require_docker
   cd "$DEPLOY_DIR"
   echo "=== Verificando release 0.8.0 ==="
@@ -88,23 +175,22 @@ cmd_iniciar() {
     wait_healthy "${PROD_PROJECT}-${s}-1"
   done
 
-  echo "=== Ejecutando smoke tests ==="
-  HOMEX_CA_CERT_HOST_PATH="$CA_CERT" HOMEX_SMOKE_BASE_URL="$PROD_URL" \
-    sh scripts/smoke.sh
+  echo "=== Verificando disponibilidad interna (sin túnel) ==="
+  HOMEX_SMOKE_HTTP=0 sh scripts/smoke.sh
 
   echo "=== Iniciando Cloudflare Tunnel (homex-cloudflared.service) ==="
-  if [ "$(systemctl is-active homex-cloudflared.service 2>/dev/null || true)" = "active" ]; then
-    echo "  [OK] homex-cloudflared.service ya estaba activo"
-  else
-    run_sudo_systemctl start homex-cloudflared.service || true
-  fi
+  ensure_cloudflared_active
+
+  echo "=== Verificando acceso HTTPS a través de Cloudflare/Nginx ==="
+  curl --fail --silent --show-error --cacert "$CA_CERT" "$PROD_URL/api/v1/health/" >/dev/null
+  echo "  [OK] HTTPS verificado: $PROD_URL/api/v1/health/"
 
   echo "=== PRODUCCIÓN OPERATIVA ==="
   echo "URL privada: $PROD_URL"
-  echo "Cloudflare Tunnel: $(systemctl is-active homex-cloudflared.service 2>/dev/null || echo desconocido)"
 }
 
 cmd_detener() {
+  acquire_ops_lock
   require_docker
   cd "$DEPLOY_DIR"
   if [ -e "$BACKUP_LOCK" ]; then
@@ -112,32 +198,15 @@ cmd_detener() {
     exit 1
   fi
 
-  if [ "$(docker inspect -f '{{.State.Running}}' "${PROD_PROJECT}-redis-1" 2>/dev/null || echo false)" = "true" ]; then
-    local qlen
-    qlen=$(docker exec "${PROD_PROJECT}-redis-1" redis-cli LLEN celery 2>/dev/null || echo 0)
-    if [ "$qlen" -gt 0 ]; then
-      echo "Esperando drenaje de $qlen tarea(s) en cola Celery..."
-      for _ in $(seq 1 15); do
-        qlen=$(docker exec "${PROD_PROJECT}-redis-1" redis-cli LLEN celery 2>/dev/null || echo 0)
-        [ "$qlen" -eq 0 ] && break
-        sleep 2
-      done
-      if [ "$qlen" -gt 0 ]; then
-        echo "ERROR: Aún hay $qlen tarea(s) pendientes en Celery. Reintente luego." >&2
-        exit 1
-      fi
-    fi
-  fi
+  echo "=== Bloqueando nuevas solicitudes y deteniendo Beat ==="
+  ensure_cloudflared_stopped
+  prod_compose stop frontend-proxy api beat
 
-  echo "=== Deteniendo Cloudflare Tunnel (bloqueando tráfico externo) ==="
-  if [ "$(systemctl is-active homex-cloudflared.service 2>/dev/null || true)" = "active" ]; then
-    run_sudo_systemctl stop homex-cloudflared.service || true
-  else
-    echo "  [OK] homex-cloudflared.service ya estaba detenido"
-  fi
+  echo "=== Verificando colas Redis y tareas Celery (active/reserved/scheduled) ==="
+  check_celery_drained "$PROD_PROJECT"
 
-  echo "=== Deteniendo servicios Docker de producción (conservando contenedores y volúmenes) ==="
-  prod_compose stop frontend-proxy api beat worker monitor redis postgres
+  echo "=== Deteniendo worker, monitor, redis y postgres (conservando contenedores y volúmenes) ==="
+  prod_compose stop worker monitor redis postgres
   echo "PRODUCCIÓN DETENIDA (contenedores y volúmenes preservados)"
 }
 
@@ -147,6 +216,7 @@ cmd_reiniciar() {
 }
 
 cmd_demo_iniciar() {
+  acquire_ops_lock
   require_docker
   cd "$DEPLOY_DIR"
   echo "=== Iniciando demostración ($DEMO_PROJECT) ==="
@@ -154,15 +224,20 @@ cmd_demo_iniciar() {
   for s in api worker frontend-proxy; do
     wait_healthy "${DEMO_PROJECT}-${s}-1"
   done
-  curl -fsS "${DEMO_URL}/api/v1/health/" >/dev/null
+  curl --fail --silent --show-error "${DEMO_URL}/api/v1/health/" >/dev/null
   echo "DEMO OPERATIVA: $DEMO_URL"
 }
 
 cmd_demo_detener() {
+  acquire_ops_lock
   require_docker
   cd "$DEPLOY_DIR"
-  echo "=== Deteniendo demostración ($DEMO_PROJECT) ==="
-  demo_compose stop frontend-proxy api beat worker redis postgres
+  echo "=== Bloqueando nuevas solicitudes y deteniendo Beat en demostración ==="
+  demo_compose stop frontend-proxy api beat
+  echo "=== Verificando colas Redis y tareas Celery en demostración ==="
+  check_celery_drained "$DEMO_PROJECT"
+  echo "=== Deteniendo worker, redis y postgres en demostración ==="
+  demo_compose stop worker redis postgres
   echo "DEMO DETENIDA (contenedores y volúmenes preservados)"
 }
 
@@ -198,46 +273,65 @@ cmd_verificar() {
     python3 scripts/verify_release_images.py
   if [ "$(docker inspect -f '{{.State.Running}}' "${PROD_PROJECT}-api-1" 2>/dev/null || echo false)" = "true" ]; then
     prod_compose exec -T api python /opt/homex-deploy/verify_expected_migrations.py
-    HOMEX_CA_CERT_HOST_PATH="$CA_CERT" HOMEX_SMOKE_BASE_URL="$PROD_URL" sh scripts/smoke.sh
+    HOMEX_SMOKE_HTTP=0 sh scripts/smoke.sh
+    if [ "$(systemctl is-active homex-cloudflared.service 2>/dev/null || true)" = "active" ]; then
+      curl --fail --silent --show-error --cacert "$CA_CERT" "$PROD_URL/api/v1/health/" >/dev/null
+      echo "  [OK] HTTPS externo/túnel verificado"
+    else
+      echo "AVISO: homex-cloudflared.service está detenido; smoke HTTPS externo omitido."
+    fi
   else
     echo "AVISO: $PROD_PROJECT está detenido; verificación en vivo omitida."
   fi
 }
 
 cmd_respaldar() {
+  acquire_ops_lock
   require_docker
   cd "$DEPLOY_DIR"
   local offsite=0
   if [ "${1:-}" = "--offsite" ]; then
     offsite=1
   fi
+
   local pg_was_running="false"
+  STARTED_TEMP_PG=0
   pg_was_running=$(docker inspect -f '{{.State.Running}}' "${PROD_PROJECT}-postgres-1" 2>/dev/null || echo false)
+
+  cleanup_temp_pg() {
+    local rc=$?
+    trap - EXIT INT TERM
+    if [ "${STARTED_TEMP_PG:-0}" -eq 1 ]; then
+      echo "Limpieza: deteniendo postgres temporal (producción permanece detenida)..."
+      prod_compose stop postgres >/dev/null 2>&1 || true
+      STARTED_TEMP_PG=0
+    fi
+    exit "$rc"
+  }
+  trap cleanup_temp_pg EXIT INT TERM
+
   if [ "$pg_was_running" != "true" ]; then
     echo "Producción detenida: iniciando únicamente postgres para el respaldo..."
+    STARTED_TEMP_PG=1
     prod_compose up -d --no-deps postgres
+    local pg_ready=0
     for _ in $(seq 1 30); do
       if prod_compose exec -T postgres sh -eu -c 'psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" -c "SELECT 1"' >/dev/null 2>&1; then
+        pg_ready=1
         break
       fi
       sleep 1
     done
+    [ "$pg_ready" -eq 1 ] || { echo "ERROR: postgres temporal no quedó disponible." >&2; exit 1; }
   fi
 
-  local rc=0
   if [ "$offsite" -eq 1 ]; then
     HOMEX_MEDIA_HOST_PATH=/srv/homex/media HOMEX_BACKUP_ROOT=/srv/homex/backups \
-      sh scripts/backup_and_offsite.sh || rc=$?
+      sh scripts/backup_and_offsite.sh
   else
     HOMEX_MEDIA_HOST_PATH=/srv/homex/media HOMEX_BACKUP_ROOT=/srv/homex/backups \
-      sh scripts/backup.sh || rc=$?
+      sh scripts/backup.sh
   fi
-
-  if [ "$pg_was_running" != "true" ]; then
-    echo "Deteniendo postgres temporal (producción permanece detenida)..."
-    prod_compose stop postgres
-  fi
-  return "$rc"
 }
 
 cmd_recursos() {
@@ -257,11 +351,11 @@ cmd_ayuda() {
 Uso: $(basename "$0") [comando]
 
 Comandos disponibles:
-  iniciar       Verifica release 0.8.0, inicia homex-prod y activa Cloudflare Tunnel
-  detener       Bloquea tráfico (Cloudflare) y detiene homex-prod conservando datos
+  iniciar       Verifica release 0.8.0, inicia homex-prod, valida interno, activa Cloudflare y valida HTTPS
+  detener       Detiene Cloudflare, frontend, api, beat; drena Celery/Redis y detiene worker, monitor, redis, postgres
   reiniciar     Ejecuta detener y luego iniciar
   demo-iniciar  Inicia el ambiente homex-manual-demo (http://127.0.0.1:18080)
-  demo-detener  Detiene homex-manual-demo conservando datos
+  demo-detener  Detiene demostración drenando colas Celery/Redis sin borrar datos
   estado        Muestra estado de producción, demo, systemd y evaluación local
   logs [svc]    Muestra logs recientes de homex-prod (opcional: servicio)
   verificar     Verifica imágenes, manifiesto, migraciones y smoke tests

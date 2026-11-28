@@ -24,9 +24,11 @@ Script principal (menú interactivo sin argumentos o subcomandos directos):
 ~/HOMEX/homex-servidor.sh [iniciar|detener|reiniciar|demo-iniciar|demo-detener|estado|logs|verificar|respaldar|recursos|ayuda]
 ```
 
-- `iniciar`: verifica release `0.8.0`, inicia `homex-prod`, ejecuta `smoke.sh` e inicia `homex-cloudflared.service` (con `sudo` interactivo).
-- `detener`: verifica ausencia de respaldos/tareas activas, detiene `homex-cloudflared.service` y detiene `homex-prod` (conservando contenedores y volúmenes).
-- `respaldar [--offsite]`: ejecuta respaldo local (y Restic R2 con `--offsite`); si producción está detenida, inicia únicamente `postgres` para el dump y lo detiene al terminar sin reactivar producción.
+- `iniciar`: valida bloqueo operativo (`flock`), verifica release `0.8.0`, inicia `homex-prod`, ejecuta smoke interno (`HOMEX_SMOKE_HTTP=0`), inicia y verifica `homex-cloudflared.service` (con `sudo` interactivo sin ignorar errores) y valida acceso HTTPS.
+- `detener`: adquiere bloqueo operativo, verifica ausencia de `.backup.lock`, detiene `homex-cloudflared.service` (verificando parada efectiva), detiene `frontend-proxy`, `api` y `beat`, verifica cola Redis y tareas Celery (`active`, `reserved`, `scheduled`) sin ocultar errores de Redis, y detiene `worker`, `monitor`, `redis` y `postgres` conservando contenedores y volúmenes.
+- `demo-detener`: detiene `frontend-proxy`, `api` y `beat`, verifica colas Redis y tareas Celery, y detiene `worker`, `redis` y `postgres` conservando datos.
+- `respaldar [--offsite]`: ejecuta respaldo local (y Restic R2 con `--offsite`); si producción está detenida, inicia únicamente `postgres` con limpieza automática (`trap`) ante errores o interrupciones, sin reactivar producción.
+- Pruebas del administrador: `python3 scripts/test_homex_servidor.py`.
 
 Base Compose manual (`homex-prod`):
 ```sh

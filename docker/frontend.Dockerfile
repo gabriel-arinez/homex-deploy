@@ -24,9 +24,10 @@ RUN test -n "$VITE_API_BASE_URL" \
 FROM nginxinc/nginx-unprivileged:1.29.3-alpine3.22@sha256:5aea7cc516b419e3526f47dd1531be31a56a046cfe44754d94f9383e13e2ee99
 
 ARG HOMEX_FRONTEND_REVISION
+ARG HOMEX_RELEASE_VERSION=0.8.0
 LABEL org.opencontainers.image.source="https://github.com/gabriel-arinez/homex-frontend" \
       org.opencontainers.image.revision="$HOMEX_FRONTEND_REVISION" \
-      org.opencontainers.image.version="0.7.0-d07-rc2"
+      org.opencontainers.image.version="$HOMEX_RELEASE_VERSION"
 
 COPY nginx/default.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /src/dist/ /usr/share/nginx/html/

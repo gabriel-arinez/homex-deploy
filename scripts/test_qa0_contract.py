@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST = (ROOT / "releases/manifest.yaml").read_text(encoding="utf-8")
+MANIFEST = (ROOT / "releases/history/0.7.0-d07-rc2.yaml").read_text(encoding="utf-8")
 EVIDENCE = json.loads(
     (ROOT / "docs/evidencias/qa0-cierre-20261011.json").read_text(encoding="utf-8")
 )

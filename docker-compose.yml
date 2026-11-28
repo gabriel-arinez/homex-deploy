@@ -21,14 +21,15 @@ x-backend-environment: &backend-environment
   HOMEX_ASR_COMPUTE_TYPE: ${HOMEX_ASR_COMPUTE_TYPE:-int8}
 
 x-backend-image: &backend-image
-  image: ${HOMEX_BACKEND_IMAGE_REF:-homex/backend:${HOMEX_BACKEND_IMAGE_TAG:-d07-3e05362}}
+  image: ${HOMEX_BACKEND_IMAGE_REF:-homex/backend:${HOMEX_BACKEND_IMAGE_TAG:-d08-9addbce}}
   build:
     context: .
     dockerfile: docker/backend.Dockerfile
     additional_contexts:
       backend: ${BACKEND_CONTEXT:-../homex-backend}
     args:
-      HOMEX_BACKEND_REVISION: ${HOMEX_BACKEND_REVISION:-3e05362ac49c170963a8dc1d32b4d612e491112f}
+      HOMEX_BACKEND_REVISION: ${HOMEX_BACKEND_REVISION:-9addbce0934c5f3a2fa03b29a8056a8ee54aeee9}
+      HOMEX_RELEASE_VERSION: ${HOMEX_RELEASE_VERSION:-0.8.0}
 
 services:
   postgres:
@@ -184,14 +185,15 @@ services:
     networks: [data]
 
   frontend-proxy:
-    image: ${HOMEX_FRONTEND_IMAGE_REF:-homex/frontend-proxy:${HOMEX_FRONTEND_IMAGE_TAG:-d07-479a092}}
+    image: ${HOMEX_FRONTEND_IMAGE_REF:-homex/frontend-proxy:${HOMEX_FRONTEND_IMAGE_TAG:-d08-90fa6e4}}
     build:
       context: .
       dockerfile: docker/frontend.Dockerfile
       additional_contexts:
         frontend: ${FRONTEND_CONTEXT:-../homex-frontend}
       args:
-        HOMEX_FRONTEND_REVISION: ${HOMEX_FRONTEND_REVISION:-479a092462b36a90006eb1c52f9570ea63084bab}
+        HOMEX_FRONTEND_REVISION: ${HOMEX_FRONTEND_REVISION:-90fa6e4913bd0238b7ebf5359c1ac1530f13dc6d}
+        HOMEX_RELEASE_VERSION: ${HOMEX_RELEASE_VERSION:-0.8.0}
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:?VITE_API_BASE_URL is required}
     ports:
       - "${STAGING_HTTP_BIND:-127.0.0.1}:${STAGING_HTTP_PORT:-8080}:8080"

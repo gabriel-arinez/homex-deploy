@@ -1,40 +1,40 @@
 schema_version: "1.0"
 release:
-  version: "0.7.0-d07-rc2"
-  created_at: "2026-10-11T12:52:13-04:00"
+  version: "0.8.0"
+  created_at: "2026-11-28T01:22:00-04:00"
   status: candidate
 sources:
   backend:
     repository: gabriel-arinez/homex-backend
-    revision: 3e05362ac49c170963a8dc1d32b4d612e491112f
+    revision: 9addbce0934c5f3a2fa03b29a8056a8ee54aeee9
   frontend:
     repository: gabriel-arinez/homex-frontend
-    revision: 479a092462b36a90006eb1c52f9570ea63084bab
+    revision: 90fa6e4913bd0238b7ebf5359c1ac1530f13dc6d
   nlp:
     repository: gabriel-arinez/homex-nlp
-    revision: 79efeaf6a8ca738eb3abce414850f973b1962fd8
-    package_version: 0.1.0
-    artifact: homex_nlp-0.1.0-py3-none-any.whl
-    sha256: cfacc3a987f6158f43934cb64304fa50ea3e577cfa576f3db1e6d2a9576d19e6
+    revision: dd417a6eb278b62e98cd6fd83b4341d57db9f9b5
+    package_version: 0.1.33
+    artifact: homex_nlp-0.1.33-py3-none-any.whl
+    sha256: 9253928f7d22c29388b7cb8b5187ec0e08648f2e4a40e9be62d497af101c508f
 runtime:
   asr_model:
     version: Systran/faster-whisper-small@536b0662742c02347bc0e980a01041f333bce120
     sha256: 3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671
   images:
-    api: ghcr.io/gabriel-arinez/homex-backend:0.7.0-d07-rc2@sha256:0a9f7f0e7650304808fe8d99227648ef42b34507c11d3ed86adbd8176391166a
-    worker: ghcr.io/gabriel-arinez/homex-backend:0.7.0-d07-rc2@sha256:0a9f7f0e7650304808fe8d99227648ef42b34507c11d3ed86adbd8176391166a
-    frontend_proxy: ghcr.io/gabriel-arinez/homex-frontend-proxy:0.7.0-d07-rc2@sha256:023cad7b1d64520e5e3d2d407d27ed6224c88ae1c2f4bcbd0b74c24b0bebe15c
+    api: homex/backend:d08-9addbce
+    worker: homex/backend:d08-9addbce
+    frontend_proxy: homex/frontend-proxy:d08-90fa6e4
   postgresql: 17.6-alpine3.22
   redis: 8.2.1-alpine3.22
   expected_migrations:
-    accounts: 0001_initial
-    capturas: 0008_propiedad_ejecucion
-    catalogo: 0007_media_dimensiones_f077
-    clientes: 0001_initial
-    documentos: 0005_integridad_adjunto_f077
-    movimientos_stock: 0003_carga_inicial_unica_f075
-    notas_entrega: 0001_initial
-    ordenes_trabajo: 0001_initial
-    pedidos: 0001_initial
-    proformas: 0004_cierre_reglas_f072
-    recibos: 0003_cierre_reglas_f074
+    accounts: 0002_consolidar_encargado_tienda
+    capturas: 0010_catalogo_contexto
+    catalogo: 0017_modalidad_abastecimiento_cierre
+    clientes: 0002_ap4_integridad_identidad
+    documentos: 0009_archivoadjunto_uq_galeria_portada_and_more
+    movimientos_stock: 0008_reloj_comercial_simulado_triggers
+    notas_entrega: 0002_notaentrega_fecha_hora
+    ordenes_trabajo: 0004_ordentrabajo_fecha_hora
+    pedidos: 0004_recuperar_historial_pedidos
+    proformas: 0018_recuperar_historial_proformas
+    recibos: 0005_recibo_fecha_hora

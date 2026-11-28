@@ -2,9 +2,10 @@
 FROM ghcr.io/astral-sh/uv:0.8.22-python3.11-bookworm-slim@sha256:2c4b9b297693b09abc2286fb3c1df78e0de9d48d371abc3e83f9b1913037801a
 
 ARG HOMEX_BACKEND_REVISION
+ARG HOMEX_RELEASE_VERSION=0.8.0
 LABEL org.opencontainers.image.source="https://github.com/gabriel-arinez/homex-backend" \
       org.opencontainers.image.revision="$HOMEX_BACKEND_REVISION" \
-      org.opencontainers.image.version="0.7.0-d07-rc2"
+      org.opencontainers.image.version="$HOMEX_RELEASE_VERSION"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

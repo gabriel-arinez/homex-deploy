@@ -43,7 +43,7 @@ def main() -> None:
     tls_generator = (ROOT / "scripts/generate_internal_tls.sh").read_text()
     prepare_asr = (ROOT / "scripts/prepare_asr_d04.py").read_text()
     frontend_image = (ROOT / "docker/frontend.Dockerfile").read_text()
-    manifest = (ROOT / "releases/manifest.yaml").read_text()
+    manifest = (ROOT / "releases/history/0.7.0-d07-rc2.yaml").read_text()
     workflow = (ROOT / ".github/workflows/ci.yml").read_text()
 
     for fragment in (

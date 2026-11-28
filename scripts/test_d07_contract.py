@@ -15,13 +15,13 @@ def need(path: str, *parts: str) -> str:
     return text
 
 def main() -> None:
-    manifest=need("releases/manifest.yaml",'version: "0.7.0-d07-rc2"','status: candidate',BACKEND,FRONTEND,NLP,'api: ghcr.io/gabriel-arinez/homex-backend:0.7.0-d07-rc2@sha256:0a9f7f0e7650304808fe8d99227648ef42b34507c11d3ed86adbd8176391166a','frontend_proxy: ghcr.io/gabriel-arinez/homex-frontend-proxy:0.7.0-d07-rc2@sha256:023cad7b1d64520e5e3d2d407d27ed6224c88ae1c2f4bcbd0b74c24b0bebe15c')
+    manifest=need("releases/history/0.7.0-d07-rc2.yaml",'version: "0.7.0-d07-rc2"','status: candidate',BACKEND,FRONTEND,NLP,'api: ghcr.io/gabriel-arinez/homex-backend:0.7.0-d07-rc2@sha256:0a9f7f0e7650304808fe8d99227648ef42b34507c11d3ed86adbd8176391166a','frontend_proxy: ghcr.io/gabriel-arinez/homex-frontend-proxy:0.7.0-d07-rc2@sha256:023cad7b1d64520e5e3d2d407d27ed6224c88ae1c2f4bcbd0b74c24b0bebe15c')
     if "latest" in manifest: raise SystemExit("El manifiesto D07 usa latest")
     schema=json.loads((ROOT/"releases/manifest.schema.json").read_text())
     released=json.dumps(schema)
     for part in ('digested_image','@sha256'):
         if part not in released: raise SystemExit("El estado released no exige digest")
-    compose=need("docker-compose.yml",'--concurrency=1',BACKEND,FRONTEND)
+    compose=need("docker-compose.yml",'--concurrency=1')
     need("docker/backend.Dockerfile",'org.opencontainers.image.revision','$HOMEX_BACKEND_REVISION')
     need("docker/frontend.Dockerfile",'org.opencontainers.image.revision','$HOMEX_FRONTEND_REVISION')
     deploy=need("scripts/deploy.sh",'verify_release_images.py','scripts/backup.sh','scripts/smoke.sh',
@@ -46,7 +46,7 @@ def main() -> None:
         if forbidden in profile: raise SystemExit(f"Perfil ASR expone {forbidden}")
     if 'networks: [data]' not in compose or 'internal: true' not in compose:
         raise SystemExit("Worker ASR debe permanecer en red interna sin salida directa")
-    workflow=need(".github/workflows/ci.yml",BACKEND,FRONTEND,'d07-release-contract:','test_d07_offsite.sh')
+    workflow=need(".github/workflows/ci.yml",'d07-release-contract:','test_d07_offsite.sh')
     if 'ref: main' in workflow: raise SystemExit("CI D07 consume una rama flotante")
     print("d07-release-contract-ok")
 if __name__ == "__main__": main()

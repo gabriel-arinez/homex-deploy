@@ -1,0 +1,52 @@
+services:
+  postgres:
+    restart: "${HOMEX_RESTART_POLICY:-no}"
+  redis:
+    restart: "${HOMEX_RESTART_POLICY:-no}"
+  api:
+    image: homex/backend:d08-9addbce
+    build: !reset null
+    pull_policy: never
+    restart: "${HOMEX_RESTART_POLICY:-no}"
+  worker:
+    image: homex/backend:d08-9addbce
+    build: !reset null
+    pull_policy: never
+    restart: "${HOMEX_RESTART_POLICY:-no}"
+  beat:
+    image: homex/backend:d08-9addbce
+    build: !reset null
+    pull_policy: never
+    restart: "${HOMEX_RESTART_POLICY:-no}"
+  migrate:
+    image: homex/backend:d08-9addbce
+    build: !reset null
+    pull_policy: never
+  grant-runtime:
+    image: homex/backend:d08-9addbce
+    build: !reset null
+    pull_policy: never
+  frontend-proxy:
+    image: homex/frontend-proxy:d08-90fa6e4-demo
+    build: !reset null
+    pull_policy: never
+    restart: "${HOMEX_RESTART_POLICY:-no}"
+volumes:
+  postgres_data:
+    external: true
+    name: homex-manual-demo_postgres_data
+  audio_temporal:
+    external: true
+    name: homex-manual-demo_audio_temporal
+  media_persistente:
+    external: true
+    name: homex-manual-demo_media_persistente
+networks:
+  app:
+    internal: !reset null
+    external: true
+    name: homex-manual-demo_app
+  data:
+    internal: !reset null
+    external: true
+    name: homex-manual-demo_data

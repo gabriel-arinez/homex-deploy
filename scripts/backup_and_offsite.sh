@@ -1,6 +1,19 @@
 #!/bin/sh
 set -eu
 
+if [ "${HOMEX_BACKUP_SKIP_IF_STOPPED:-0}" = "1" ]; then
+  compose=${COMPOSE_BIN:-docker compose}
+  compose_files=${HOMEX_COMPOSE_FILES:--f docker-compose.yml -f compose.production.yml}
+  env_file=${HOMEX_ENV_FILE:-.env.production}
+  project=${COMPOSE_PROJECT_NAME:-homex-prod}
+  # shellcheck disable=SC2086
+  running=$($compose $compose_files --project-name "$project" --env-file "$env_file" ps --status running --services 2>/dev/null || true)
+  if ! printf '%s\n' "$running" | grep -qx "postgres"; then
+    echo "homex-backup-skipped-prod-stopped"
+    exit 0
+  fi
+fi
+
 if [ -z "${RESTIC_REPOSITORY:-}" ]; then
   config=${HOMEX_RESTIC_CONFIG:-"${HOME:?}/.config/homex/restic-r2.env"}
   [ -r "$config" ] || { echo "Configuración privada Restic inaccesible" >&2; exit 1; }

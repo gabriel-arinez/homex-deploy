@@ -15,9 +15,20 @@
   - Checkout original: `/home/gabriel/HOMEX/homex-deploy` (rama `codex/galerias-imagenes`, no modificar).
   - Evaluación local: `~/HOMEX/iniciar-evaluacion.sh --beat` (`homex_evaluacion_final`).
 
-## 2. Comandos de Inicio, Parada y Diagnóstico (`homex-prod`)
+## 2. Administración Bajo Demanda (`~/HOMEX/homex-servidor.sh`)
 
-Base Compose:
+En modo laptop personal, todos los contenedores de `homex-prod` y `homex-manual-demo` usan `restart: "${HOMEX_RESTART_POLICY:-no}"` (no arrancan automáticamente al encender ni al reiniciar Docker) y `homex-cloudflared.service` se opera manualmente.
+
+Script principal (menú interactivo sin argumentos o subcomandos directos):
+```sh
+~/HOMEX/homex-servidor.sh [iniciar|detener|reiniciar|demo-iniciar|demo-detener|estado|logs|verificar|respaldar|recursos|ayuda]
+```
+
+- `iniciar`: verifica release `0.8.0`, inicia `homex-prod`, ejecuta `smoke.sh` e inicia `homex-cloudflared.service` (con `sudo` interactivo).
+- `detener`: verifica ausencia de respaldos/tareas activas, detiene `homex-cloudflared.service` y detiene `homex-prod` (conservando contenedores y volúmenes).
+- `respaldar [--offsite]`: ejecuta respaldo local (y Restic R2 con `--offsite`); si producción está detenida, inicia únicamente `postgres` para el dump y lo detiene al terminar sin reactivar producción.
+
+Base Compose manual (`homex-prod`):
 ```sh
 cd /home/gabriel/HOMEX/homex-deploy-release
 COMPOSE_CMD="docker compose -f docker-compose.yml -f compose.production.yml --project-name homex-prod --env-file .env.production --profile operations --profile observability"
@@ -73,5 +84,6 @@ COMPOSE_CMD="docker compose -f docker-compose.yml -f compose.production.yml --pr
 - **Servicio (`homex-backup.service`) con override persistente (`/etc/systemd/system/homex-backup.service.d/override.conf`)**:
   - `WorkingDirectory=/home/gabriel/HOMEX/homex-deploy-release`
   - `ConditionPathExists=/home/gabriel/HOMEX/homex-deploy-release/.env.production`
+  - `Environment=HOMEX_BACKUP_SKIP_IF_STOPPED=1` (si producción está detenida, el temporizador omite el respaldo sin reactivarla)
   - `ExecStart=/bin/sh /home/gabriel/HOMEX/homex-deploy-release/scripts/backup_and_offsite.sh`
   - `COMPOSE_PROJECT_NAME=homex-prod`, `HOMEX_ENV_FILE=.env.production`, `HOMEX_MEDIA_HOST_PATH=/srv/homex/media`, `HOMEX_BACKUP_ROOT=/srv/homex/backups`, `HOMEX_BACKUP_RETENTION_DAYS=14`.
